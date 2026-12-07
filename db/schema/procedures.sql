@@ -35,6 +35,7 @@ declare
     v_review_type ginzburg_food.review_entity_type;
     v_courier_status ginzburg_food.courier_status;
     v_order_status ginzburg_food.order_status;
+    v_order_pay_status ginzburg_food.order_pay_status;
     v_dismissal_date date;
     v_month_stats record;
 begin
@@ -162,14 +163,7 @@ begin
                 ),
                 greatest(1, ceil(random() * 3)::int)
             ),
-            lpad(
-                (
-                    floor(random() * 100000)::bigint * 100000
-                    + v_order_index
-                )::text,
-                11,
-                '0'
-            ),
+            '7' || lpad(v_order_index::text, 10, '0'),
             v_courier_status,
             current_date - 180,
             case
@@ -271,14 +265,7 @@ begin
             || '_'
             || v_client_index::text,
             md5(random()::text),
-            lpad(
-                (
-                    floor(random() * 100000)::bigint * 100000
-                    + v_client_index
-                )::text,
-                11,
-                '0'
-            )
+            '8' || lpad(v_client_index::text, 10, '0')
         )
         returning client_id into v_client_id;
     end loop;
@@ -371,6 +358,14 @@ begin
             v_delivery_timestamp := null;
         end if;
 
+        v_order_pay_status := (array[
+            'оплачен'::ginzburg_food.order_pay_status,
+            'ошибка'::ginzburg_food.order_pay_status,
+            'ожидает'::ginzburg_food.order_pay_status
+        ])[
+            1 + floor(random() * 3)::int
+        ];
+
         -- Выбираем случайного курьера. Если случайно выбран уволенный,
         -- назначаем его только на заказ, оформленный/доставленный до увольнения.
         v_courier_id := v_courier_ids[
@@ -413,7 +408,7 @@ begin
             v_delivery_timestamp,
             1000.00,
             v_order_status,
-            'ожидает'::ginzburg_food.order_pay_status,
+            v_order_pay_status,
             substring(md5(random()::text), 1, greatest(1, ceil(random() * 50)::int))
         )
         returning order_id into v_order_id;
@@ -472,26 +467,14 @@ begin
             o.total_amount,
             'tx_' || v_order_index::text || '_' || md5(exts.uuid_generate_v4()::text),
             o.order_timestamp,
-            'успех'::ginzburg_food.payment_status
+            case v_order_pay_status
+                when 'оплачен'::ginzburg_food.order_pay_status
+                    then 'успех'::ginzburg_food.payment_status
+                when 'ожидает'::ginzburg_food.order_pay_status
+                    then 'в_обработке'::ginzburg_food.payment_status
+                else 'ошибка'::ginzburg_food.payment_status
+            end
         from ginzburg_food."order" o
-        where o.order_id = v_order_id;
-
-        update ginzburg_food."order" o
-        set pay_status = case
-            when exists (
-                select 1
-                from ginzburg_food.payment p
-                where p.order_id = o.order_id
-                  and p.status = 'успех'::ginzburg_food.payment_status
-            ) then 'оплачен'::ginzburg_food.order_pay_status
-            when exists (
-                select 1
-                from ginzburg_food.payment p
-                where p.order_id = o.order_id
-                  and p.status = 'в_обработке'::ginzburg_food.payment_status
-            ) then 'ожидает'::ginzburg_food.order_pay_status
-            else 'ошибка'::ginzburg_food.order_pay_status
-        end
         where o.order_id = v_order_id;
 
         -- Отзыв может появиться не раньше создания соответствующего заказа.
@@ -659,26 +642,6 @@ create or replace procedure ginzburg_food.add_product(
 language plpgsql
 as $$
 begin
-    if p_restaurant_id is null
-       or not exists (
-           select 1
-           from ginzburg_food.restaurant
-           where restaurant_id = p_restaurant_id
-       ) then
-        raise exception 'Can''t add product: restaurant with id % does not exist', p_restaurant_id
-            using errcode = 'foreign_key_violation';
-    end if;
-
-    if p_product_category_id is null
-       or not exists (
-           select 1
-           from ginzburg_food.product_category
-           where product_category_id = p_product_category_id
-       ) then
-        raise exception 'Can''t add product: product category with id % does not exist', p_product_category_id
-            using errcode = 'foreign_key_violation';
-    end if;
-
     insert into ginzburg_food.product (
         product_name,
         product_category_id,

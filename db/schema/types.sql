@@ -27,6 +27,7 @@ create type ginzburg_food.order_status as enum (
 create type ginzburg_food.order_pay_status as enum (
     'ожидает',
     'оплачен',
+    'не_оплачен',
     'ошибка'
 );
 

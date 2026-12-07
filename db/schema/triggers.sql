@@ -62,8 +62,18 @@ create or replace function ginzburg_food.rating_change()
 returns trigger
 language plpgsql
 as $$
+declare
+    v_recalculate_old boolean;
 begin
-    if tg_op in ('DELETE', 'UPDATE') then
+    v_recalculate_old := tg_op = 'DELETE';
+    if tg_op = 'UPDATE' then
+        v_recalculate_old :=
+            (old.entity_type, old.entity_id)
+            is distinct from
+            (new.entity_type, new.entity_id);
+    end if;
+
+    if v_recalculate_old then
         if old.entity_type = 'блюдо' then
             update ginzburg_food.product
             set rating = (

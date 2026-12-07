@@ -41,12 +41,22 @@ as $$
            and p.restaurant_id = d.restaurant_id
         group by d.restaurant_id, p.product_id, p.product_name
     ),
-    best_products as (
-        select distinct on (restaurant_id)
+    product_maxima as (
+        select
             restaurant_id,
-            product_name
+            max(quantity) as max_quantity
         from product_totals
-        order by restaurant_id, quantity desc, random()
+        group by restaurant_id
+    ),
+    best_products as (
+        select
+            pt.restaurant_id,
+            min(pt.product_name) as product_name
+        from product_totals pt
+        join product_maxima pm
+            on pm.restaurant_id = pt.restaurant_id
+           and pm.max_quantity = pt.quantity
+        group by pt.restaurant_id
     ),
     user_totals as (
         select
@@ -56,12 +66,22 @@ as $$
         from delivered_orders
         group by restaurant_id, login
     ),
-    best_users as (
-        select distinct on (restaurant_id)
+    user_maxima as (
+        select
             restaurant_id,
-            login
+            max(order_count) as max_order_count
         from user_totals
-        order by restaurant_id, order_count desc, random()
+        group by restaurant_id
+    ),
+    best_users as (
+        select
+            ut.restaurant_id,
+            min(ut.login) as login
+        from user_totals ut
+        join user_maxima um
+            on um.restaurant_id = ut.restaurant_id
+           and um.max_order_count = ut.order_count
+        group by ut.restaurant_id
     )
     select
         r.restaurant_name,

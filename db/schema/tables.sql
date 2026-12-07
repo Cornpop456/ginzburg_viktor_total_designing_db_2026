@@ -80,9 +80,9 @@ create table ginzburg_food."order" (
 	commission numeric(8,2) generated always as (round(order_amount * 0.10, 2)) stored not null,
 	total_amount numeric(8,2) generated always as (order_amount + round(order_amount * 0.10, 2)) stored not null,
 	status ginzburg_food.order_status not null default 'создан',
-	pay_status ginzburg_food.order_pay_status,
+	pay_status ginzburg_food.order_pay_status not null,
 	description text
-);
+);	
 
 create table ginzburg_food.payment (
 	payment_id uuid default exts.uuid_generate_v4(),
