@@ -2,12 +2,12 @@ create or replace procedure ginzburg_food.insert_test_data(value int)
 language plpgsql
 as $$
 declare
-    v_client_ids uuid[];
+    v_client_ids uuid[] := '{}'::uuid[];
     v_address_ids uuid[] := '{}'::uuid[];
-    v_restaurant_ids uuid[];
-    v_courier_ids uuid[];
-    v_active_courier_ids uuid[];
-    v_category_ids uuid[];
+    v_restaurant_ids uuid[] := '{}'::uuid[];
+    v_courier_ids uuid[] := '{}'::uuid[];
+    v_active_courier_ids uuid[] := '{}'::uuid[];
+    v_category_ids uuid[] := '{}'::uuid[];
 
     v_client_id uuid;
     v_address_id uuid;
@@ -21,6 +21,8 @@ declare
     v_product_index int;
     v_order_index int;
     v_active_courier_count int;
+    v_client_phone_offset bigint;
+    v_courier_phone_offset bigint;
 
     v_product_count int;
     v_restaurant_product_ids uuid[];
@@ -46,19 +48,20 @@ begin
     -- Генерируем шесть календарных месяцев: текущий и пять предыдущих.
     v_month_start := date_trunc('month', current_date - interval '5 months')::date;
 
-    truncate table
-        ginzburg_food.review,
-        ginzburg_food.payment,
-        ginzburg_food.order_structure,
-        ginzburg_food."order",
-        ginzburg_food.courier_pay,
-        ginzburg_food.product,
-        ginzburg_food.restaurant,
-        ginzburg_food.client_address,
-        ginzburg_food.client,
-        ginzburg_food.address,
-        ginzburg_food.courier,
-        ginzburg_food.product_category;
+    select coalesce(max(right(rtrim(phone_number), 10)::bigint), 0)
+    into v_courier_phone_offset
+    from ginzburg_food.courier
+    where rtrim(phone_number) ~ '^7[0-9]{10}$';
+
+    select coalesce(max(right(rtrim(phone_number), 10)::bigint), 0)
+    into v_client_phone_offset
+    from ginzburg_food.client
+    where rtrim(phone_number) ~ '^8[0-9]{10}$';
+
+    if v_courier_phone_offset + value > 9999999999
+       or v_client_phone_offset + value > 9999999999 then
+        raise exception 'phone number sequence is exhausted';
+    end if;
 
     -- BR-11.7: value адресов для ресторанов и value * 4 для клиентов.
     for v_order_index in 1..(value * 5) loop
@@ -108,11 +111,8 @@ begin
             )
         )
         returning product_category_id into v_category_id;
+        v_category_ids := array_append(v_category_ids, v_category_id);
     end loop;
-
-    select array_agg(product_category_id order by product_category_id)
-    into v_category_ids
-    from ginzburg_food.product_category;
 
     -- Курьеры. Первый курьер гарантированно остаётся активным.
     for v_order_index in 1..value loop
@@ -163,7 +163,11 @@ begin
                 ),
                 greatest(1, ceil(random() * 3)::int)
             ),
-            '7' || lpad(v_order_index::text, 10, '0'),
+            '7' || lpad(
+                (v_courier_phone_offset + v_order_index)::text,
+                10,
+                '0'
+            ),
             v_courier_status,
             current_date - 180,
             case
@@ -174,16 +178,14 @@ begin
             0.1
         )
         returning courier_id into v_courier_id;
+        v_courier_ids := array_append(v_courier_ids, v_courier_id);
+        if v_courier_status != 'уволен'::ginzburg_food.courier_status then
+            v_active_courier_ids := array_append(
+                v_active_courier_ids,
+                v_courier_id
+            );
+        end if;
     end loop;
-
-    select array_agg(courier_id order by courier_id)
-    into v_courier_ids
-    from ginzburg_food.courier;
-
-    select array_agg(courier_id order by courier_id)
-    into v_active_courier_ids
-    from ginzburg_food.courier
-    where status != 'уволен'::ginzburg_food.courier_status;
 
     v_active_courier_count := cardinality(v_active_courier_ids);
 
@@ -236,14 +238,12 @@ begin
             ]
         )
         returning restaurant_id into v_restaurant_id;
+        v_restaurant_ids := array_append(v_restaurant_ids, v_restaurant_id);
     end loop;
-
-    select array_agg(restaurant_id order by restaurant_id)
-    into v_restaurant_ids
-    from ginzburg_food.restaurant;
 
     -- Клиенты. Логин и телефон уникальны без вероятностных коллизий.
     for v_client_index in 1..value loop
+        v_client_id := exts.uuid_generate_v4();
         insert into ginzburg_food.client (
             client_id,
             login,
@@ -251,28 +251,18 @@ begin
             phone_number
         )
         values (
-            exts.uuid_generate_v4(),
-            repeat(
-                substring(
-                    'абвгдеёжзийклмнопрстуфхцчшщъыьэюя',
-                    1,
-                    greatest(1, ceil(random() * 10)::int)
-                ),
-                greatest(1, ceil(random() * 2)::int)
-            )
-            || '_'
-            || (100000000 + floor(random() * 900000000))::bigint
-            || '_'
-            || v_client_index::text,
+            v_client_id,
+            'client_' || v_client_id::text,
             md5(random()::text),
-            '8' || lpad(v_client_index::text, 10, '0')
+            '8' || lpad(
+                (v_client_phone_offset + v_client_index)::text,
+                10,
+                '0'
+            )
         )
         returning client_id into v_client_id;
+        v_client_ids := array_append(v_client_ids, v_client_id);
     end loop;
-
-    select array_agg(client_id order by client_id)
-    into v_client_ids
-    from ginzburg_food.client;
 
     -- Каждому клиенту назначаются его четыре адреса.
     for v_client_index in 1..value loop
